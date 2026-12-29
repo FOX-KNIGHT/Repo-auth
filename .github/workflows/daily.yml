@@ -1,0 +1,35 @@
+name: daily-agent
+on:
+  schedule:
+    - cron: "30 0 * * *" # 06:00 IST
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: daily-agent
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.12" }
+      - run: pip install -q -r requirements.txt
+      - run: python3 agent.py
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+          LINKEDIN_ROLE: ${{ vars.LINKEDIN_ROLE }}
+          LINKEDIN_TOKEN: ${{ secrets.LINKEDIN_TOKEN }}
+          REPORTS_TOKEN: ${{ secrets.REPORTS_TOKEN }}
+          PINNED: ${{ vars.PINNED }}
+          SKIP_REPOS: ${{ vars.SKIP_REPOS }}
+          PROFILE_STYLE: ${{ vars.PROFILE_STYLE }}
+          GH_PAT: ${{ secrets.GH_PAT }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          LIVE: ${{ vars.LIVE }}
+      - if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git diff --cached --quiet || (git commit -m "agent: daily log" && git pull --rebase && git push)
