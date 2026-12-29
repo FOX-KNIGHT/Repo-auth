@@ -72,3 +72,79 @@ def sphere(projects, bg, far, near, accent):
             out += (f'<text x="{xs[0]}" y="{ys[0]}" dy="-10" fill="{accent}" font-size="15" text-anchor="middle">'
                     f'{html.escape(marked[i][:20])}{animate("x", xs, "16s")}{animate("y", ys, "16s")}</text>')
     return out
+
+
+def city(projects, bg, far, near, accent):
+    spots = {(1 + i % 2, round((i - (len(projects) - 1) / 2) * 3)): (p, 1.0 - i * 0.1) for i, p in enumerate(projects)}
+    out, labels = "", ""
+    for row in range(4, 0, -1):
+        for col in range(-7, 8):
+            name, h = spots.get((row, col), ("", 0.1 + 0.2 * abs(math.sin(col * 1.7 + row * 2.3))))
+            z, x = row * 0.2, col * 0.17
+            fronts, tops = [], []
+            for f in range(9):
+                y = h * (1 + 0.1 * math.sin(2 * math.pi * f / 8 + col + row))
+                front = [screen(x - 0.06, 0, z), screen(x + 0.06, 0, z), screen(x + 0.06, y, z), screen(x - 0.06, y, z)]
+                top = [front[3], front[2], screen(x + 0.06, y, z + 0.1), screen(x - 0.06, y, z + 0.1)]
+                fronts.append(" ".join(f"{a:.0f},{b:.0f}" for a, b in front))
+                tops.append(" ".join(f"{a:.0f},{b:.0f}" for a, b in top))
+            edge = accent if name else (near if row < 2 else far)
+            for frames, fill in ((fronts, bg), (tops, edge)):
+                out += (f'<polygon points="{frames[0]}" fill="{fill}" stroke="{edge}">'
+                        f'{animate("points", frames)}</polygon>')
+            if name:
+                a, b = screen(x, h * 1.1, z)
+                labels += label(a, b - 16, name, accent)
+    return out + labels
+
+
+def tunnel(projects, bg, far, near, accent):
+    out = ""
+    for i in range(14):
+        rx, ry, opacity = [], [], []
+        for f in range(25):
+            depth = (i / 14 - f / 24) % 1  # 1 is farthest; rings fly toward the viewer
+            s = 1 / (0.12 + depth * 1.6)
+            rx.append(f"{70 * s:.0f}")
+            ry.append(f"{22 * s:.0f}")
+            opacity.append(f"{(1 - depth) * min(1, depth * 6):.2f}")
+        out += (f'<ellipse cx="880" cy="200" rx="{rx[0]}" ry="{ry[0]}" fill="none" stroke="{near if i % 2 else far}" '
+                f'stroke-width="2" stroke-opacity="{opacity[0]}">{animate("rx", rx, "10s")}'
+                f'{animate("ry", ry, "10s")}{animate("stroke-opacity", opacity, "10s")}</ellipse>')
+    for i, name in enumerate(projects):
+        angle = 2 * math.pi * i / len(projects) - math.pi / 2
+        x, y = 880 + 230 * math.cos(angle), 195 + 115 * math.sin(angle)
+        out += f'<circle cx="{x:.0f}" cy="{y:.0f}" r="5" fill="{accent}"/>' + label(x, y - 12, name, accent)
+    return out
+
+
+def helix(projects, bg, far, near, accent):
+    out, count = "", 44
+    marked = {int((i + 0.5) * count / len(projects)): p for i, p in enumerate(projects)}
+    for i in range(count):
+        x = 420 + i * 17
+        for strand, colour in ((0, far), (math.pi, near)):
+            ys, sizes = [], []
+            for f in range(17):
+                angle = i * 0.32 + strand + 2 * math.pi * f / 16
+                ys.append(f"{235 + 70 * math.sin(angle):.0f}")
+                sizes.append(f"{3.4 + 1.6 * math.cos(angle):.1f}")
+            out += (f'<circle cx="{x}" cy="{ys[0]}" r="{sizes[0]}" fill="{colour}">'
+                    f'{animate("cy", ys, "6s")}{animate("r", sizes, "6s")}</circle>')
+        if i in marked:
+            out += f'<circle cx="{x}" cy="235" r="5" fill="{accent}"/>' + label(x, 340, marked[i], accent)
+    return out
+
+
+SCENES = (terrain, sphere, city, tunnel, helix)
+
+
+def render(name, tagline, projects, month):
+    bg, far, near, accent, ink = PALETTES[month % len(PALETTES)]
+    scene = SCENES[month % len(SCENES)](projects or ["projects"], bg, far, near, accent)
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 360" role="img" aria-label="{html.escape(name)}">'
+            f'<clipPath id="c"><rect width="1200" height="360" rx="18"/></clipPath>'
+            f'<g clip-path="url(#c)" font-family="Segoe UI, Helvetica, Arial, sans-serif">'
+            f'<rect width="1200" height="360" fill="{bg}"/>{scene}'
+            f'<text x="56" y="82" fill="{ink}" font-size="56" font-weight="700">{html.escape(name)}</text>'
+            f'<text x="58" y="120" fill="{ink}" opacity="0.75" font-size="22">{html.escape(tagline)}</text></g></svg>')
