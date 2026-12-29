@@ -138,3 +138,187 @@ def add_ci(folder, repo):
     if check and not (folder / ".github/workflows").exists() and passes(folder):
         write(folder, [(".github/workflows/ci.yml", CI.replace("IMAGE", check[0]).replace("CMD", check[1]))])
         commit(folder, repo, "add CI workflow")
+
+
+def context(folder):
+    names = git(folder, "ls-files").splitlines()
+    order = sorted(names, key=lambda n: (not n.lower().startswith("readme"),
+                                         n not in ("package.json", "requirements.txt"), n.count("/"), n))
+    shown, blocks, size = set(), [], 0
+    for name in order:
+        path = folder / name
+        if (size > 80000 or not name.endswith(TEXT) or SKIP.search(name) or path.is_symlink()
+                or not path.is_file() or path.stat().st_size > 20000):
+            continue
+        try:
+            text = path.read_text()
+        except UnicodeDecodeError:
+            continue
+        if SECRET.search(text):  # never send a leaked key to the model
+            continue
+        blocks.append(f"=== {name} ===\n{text}")
+        shown.add(name)
+        size += len(text)
+    return names, shown, "\n".join(blocks)
+
+
+def validate(folder, files, shown):
+    """Only in-repo edits to files the model saw in full, or brand-new files."""
+    edits = []
+    for item in files[:3]:
+        target = (folder / item["path"]).resolve()
+        name = target.relative_to(folder.resolve()).as_posix()  # raises if outside the repo
+        if PROTECTED.search(name):
+            raise ValueError("protected path")
+        if target.exists() and (name not in shown or EXISTING_TEST.search(name)
+                                or len(item["content"]) < 0.6 * len(target.read_text())):
+            raise ValueError("unsafe rewrite")
+        edits.append((name, item["content"]))
+    return edits
+
+
+def describe(repo, answer):
+    """Fill in a missing description or topics. Never overwrites yours."""
+    path, tag = f"/repos/{repo['full_name']}", "" if LIVE else "DRY RUN "
+    if not repo["description"] and answer.get("description"):
+        repo["description"] = " ".join(str(answer["description"]).split())[:300]
+        if LIVE:
+            gh("PATCH", path, {"description": repo["description"]})
+        log(f"{tag}{repo['name']} description: {repo['description']}")
+    topics = [re.sub(r"[^a-z0-9-]", "", str(t).lower().replace(" ", "-")).strip("-")[:50]
+              for t in answer.get("topics") or []]
+    topics = [t for t in topics if t][:8]
+    if topics and not repo.get("topics"):
+        if LIVE:
+            gh("PUT", path + "/topics", {"names": topics})
+        repo["topics"] = topics
+        log(f"{tag}{repo['name']} topics: {', '.join(topics)}")
+
+
+def ship(folder, repo, edits, message):
+    """Verify, AI-review, then commit. True when the change landed (or would, in a dry run)."""
+    if not edits:
+        return False
+    code = [name for name, _ in edits if not name.endswith(".md")]
+    if code:
+        if any((folder / name).exists() for name in code) and not checks(folder):
+            log(f"{repo['name']}: skipped a code change, no build or tests to verify it")
+            return False
+        if not passes(folder, edits):
+            log(f"{repo['name']}: skipped a code change that did not pass build/tests")
+            return False
+    write(folder, edits)
+    git(folder, "add", "-A")
+    diff = git(folder, "diff", "--cached")
+    if not diff or not brain.review(diff):
+        git(folder, "reset", "-q", "--hard")
+        log(f"{repo['name']}: a change was empty or rejected by the AI reviewer")
+        return False
+    commit(folder, repo, message)
+    return True
+
+
+def improve(folder, repo):
+    names, shown, body = context(folder)
+    answer = brain.ask("\n".join([PROMPT, f"Repo: {repo['name']}", "Recent commits:",
+                                  git(folder, "log", "--oneline", "-20"), "All files:", *names[:300], "", body]))
+    describe(repo, answer)
+    edits = validate(folder, answer.get("files") or [], shown)
+    ship(folder, repo, edits, str(answer.get("message") or "improve repo").split("\n")[0][:72])
+
+
+def update_npm(folder, repo):
+    box = sandbox(folder)
+    command = ("npm update --package-lock-only --ignore-scripts && "
+               "(npm audit fix --package-lock-only --ignore-scripts || true)")
+    if not docker(box, "node:24-slim", command):
+        return
+    old, new = ((d / "package-lock.json").read_text() for d in (folder, box))
+    if json.loads(new) != json.loads(old) and passes(folder, [("package-lock.json", new)]):  # ignore reformatting
+        write(folder, [("package-lock.json", new)])
+        commit(folder, repo, "update npm dependencies")
+
+
+def review(repo, state, reports):
+    folder = clone(repo["clone_url"])
+    head = git(folder, "rev-parse", "HEAD")
+    features.issues(CORE, repo, folder)  # work you approved comes first, outside the daily cap
+    repo["changed"] = False
+    if state.get(repo["name"]) != head:  # look again only when something has changed
+        add_ci(folder, repo)
+        features.scan(CORE, repo, folder, reports)
+        if not repo["changed"]:  # at most one automatic change per repo per day
+            improve(folder, repo)
+        if LIVE:
+            state[repo["name"]] = head
+    if not repo["changed"] and datetime.date.today().weekday() == 0 and (folder / "package-lock.json").is_file():
+        update_npm(folder, repo)
+
+
+def shared(repo):
+    people = gh("GET", f"/repos/{repo['full_name']}/contributors?per_page=10")
+    return sum(p["type"] == "User" for p in people) > 1
+
+
+def score(r):
+    words = re.sub(r"[-_]", " ", f"{r['name']} {r['description']} {' '.join(r.get('topics') or [])}".lower())
+    ai = r["language"] == "Jupyter Notebook" or bool(
+        re.search(r"\b(ai|ml|llm|agent|model|neural|prediction|vision)\b", words))
+    return (r["stargazers_count"] * 5 + r["forks_count"] * 3 + ai * 4 + bool(r["homepage"]) * 3
+            + bool(r["description"]) * 2 + min(r["size"], 3000) / 1000)
+
+
+def build_site(top, repos):
+    entries = re.findall(r"^- (\S+) (\S+): \[(.*?)\]\((https://github\.com/\S+/commit/\w+)\)$",
+                         Path("LOG.md").read_text(), re.M)
+    activity = [dict(zip(("date", "repo", "message", "url"), entry)) for entry in entries]
+    projects = [{"name": r["name"], "url": r["html_url"], "description": r["description"] or "",
+                 "language": r["language"] or "",
+                 "demo": r["homepage"] if str(r["homepage"]).startswith("https://") else ""} for r in top]
+    skills = collections.Counter([r["language"] for r in repos if r["language"]]
+                                 + [t for r in repos for t in r.get("topics") or []])
+    today = datetime.date.today()
+    month = today.year * 12 + today.month  # the design changes with the month
+    data = {"name": ME.get("name") or ME["login"], "bio": ME.get("bio") or "", "url": ME["html_url"],
+            "projects": projects, "skills": [k for k, _ in skills.most_common(14)], "repos": len(repos),
+            "commits": len(activity), "activity": activity[::-1][:12],
+            "theme": banner3d.PALETTES[month % len(banner3d.PALETTES)],
+            "scene": month % len(banner3d.SCENES), "layout": month % 4}
+    return Path("portfolio.html").read_text().replace("__DATA__", json.dumps(data).replace("<", "\\u003c"))
+
+
+def main():
+    ME.update(gh("GET", "/user"))
+    login = ME["login"]
+    reports = features.open_reports(CORE)
+    repos = [r for r in gh("GET", f"/users/{login}/repos?type=owner&per_page=100")
+             if not (r["fork"] or r["archived"]) and r["size"] and r["name"] not in NEVER
+             and r["name"] != login and r["full_name"] != AGENT_REPO]
+    state = json.loads(STATE.read_text()) if STATE.exists() else {}
+    log(f"run started ({'live' if LIVE else 'dry run'}), {len(repos)} repos")
+    for repo in sorted(repos, key=lambda r: r["name"] in state):  # unreviewed repos first
+        try:
+            if not shared(repo):
+                review(repo, state, reports)
+        except Exception as error:
+            print(repo["name"], str(error)[:200])
+            log(f"{repo['name']}: failed ({type(error).__name__})")
+        STATE.write_text(json.dumps(state, indent=1))
+    health = {}
+    if reports:
+        features.save_reports(CORE, reports)
+        path = reports[0] / "health.json"
+        health = json.loads(path.read_text()) if path.exists() else {}
+    top = sorted(repos, key=lambda r: (r["name"] in PINNED, score(r) + health.get(r["name"], 0) / 10), reverse=True)[:5]
+    Path("docs").mkdir(exist_ok=True)
+    Path("docs/index.html").write_text(build_site(top, repos))
+    portfolio = f"https://{login}.github.io/{AGENT_REPO.split('/')[-1]}/"
+    profile_writer.update(CORE, top, repos, portfolio)
+    try:
+        linkedin.run(CORE, profile_writer.gather(CORE, top, repos, portfolio), reports)
+    except Exception as error:
+        log(f"linkedin: failed ({type(error).__name__})")
+
+
+if __name__ == "__main__":
+    main()
