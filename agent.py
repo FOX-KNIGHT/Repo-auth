@@ -89,7 +89,11 @@ def checks(folder):
     """(Docker image, command) that verifies a Node or Python project, or None."""
     package = folder / "package.json"
     if package.is_file():
-        scripts = json.loads(package.read_text()).get("scripts", {})
+        try:
+            data = json.loads(package.read_text())
+            scripts = data.get("scripts", {}) if isinstance(data, dict) else {}
+        except (json.JSONDecodeError, OSError):
+            return None
         run = [f"npm run {s}" for s in ("build", "test") if s in scripts and "no test" not in scripts[s]]
         return ("node:24-slim", " && ".join(["(npm ci || npm install)", *run])) if run else None
     if any(folder.rglob("test_*.py")) or any(folder.rglob("*_test.py")):
@@ -296,6 +300,20 @@ def main():
              and r["name"] != login and r["full_name"] != AGENT_REPO]
     state = json.loads(STATE.read_text()) if STATE.exists() else {}
     log(f"run started ({'live' if LIVE else 'dry run'}), {len(repos)} repos")
+    health = {}
+    if reports:
+        path = reports[0] / "health.json"
+        health = json.loads(path.read_text()) if path.exists() else {}
+    top = sorted(repos, key=lambda r: (r["name"] in PINNED, score(r) + health.get(r["name"], 0) / 10), reverse=True)[:5]
+    portfolio = f"https://{login}.github.io/{AGENT_REPO.split('/')[-1]}/"
+    try:
+        profile_writer.update(CORE, top, repos, portfolio)
+    except Exception as error:
+        log(f"profile: failed ({type(error).__name__})")
+    try:
+        linkedin.run(CORE, profile_writer.gather(CORE, top, repos, portfolio), reports)
+    except Exception as error:
+        log(f"linkedin: failed ({type(error).__name__})")
     for repo in sorted(repos, key=lambda r: r["name"] in state):  # unreviewed repos first
         try:
             if not shared(repo):
@@ -304,7 +322,6 @@ def main():
             print(repo["name"], str(error)[:200])
             log(f"{repo['name']}: failed ({type(error).__name__})")
         STATE.write_text(json.dumps(state, indent=1))
-    health = {}
     if reports:
         features.save_reports(CORE, reports)
         path = reports[0] / "health.json"
@@ -312,12 +329,6 @@ def main():
     top = sorted(repos, key=lambda r: (r["name"] in PINNED, score(r) + health.get(r["name"], 0) / 10), reverse=True)[:5]
     Path("docs").mkdir(exist_ok=True)
     Path("docs/index.html").write_text(build_site(top, repos))
-    portfolio = f"https://{login}.github.io/{AGENT_REPO.split('/')[-1]}/"
-    profile_writer.update(CORE, top, repos, portfolio)
-    try:
-        linkedin.run(CORE, profile_writer.gather(CORE, top, repos, portfolio), reports)
-    except Exception as error:
-        log(f"linkedin: failed ({type(error).__name__})")
 
 
 if __name__ == "__main__":
