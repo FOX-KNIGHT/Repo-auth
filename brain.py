@@ -6,8 +6,8 @@ from google.adk.runners import InMemoryRunner
 from google.genai import types
 
 LOOP = asyncio.new_event_loop()
-DEFAULT_MODEL = "gemini-3.8-flash"
-DEFAULT_FALLBACKS = "gemini-3.6-flash,gemini-3-flash-preview"
+DEFAULT_MODEL = "gemini-3-flash-preview"
+DEFAULT_FALLBACKS = "gemini-3.6-flash,gemini-3.8-flash"
 REQUEST_INTERVAL = float(os.getenv("REQUEST_INTERVAL") or "5")
 CALL_TIMEOUT = float(os.getenv("CALL_TIMEOUT") or "90")
 EXHAUSTED_MODELS = set()
