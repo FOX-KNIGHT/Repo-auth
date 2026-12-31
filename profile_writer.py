@@ -24,7 +24,7 @@ def gather(a, top, repos, portfolio):
     return {
         "name": a.ME.get("name") or a.ME["login"],
         "github_bio": a.ME.get("bio"),
-        "about_me": about.read_text() if about.is_file() else "",
+        "about_me": about.read_text(encoding="utf-8", errors="replace") if about.is_file() else "",
         "portfolio": portfolio,
         "featured_projects": [{"name": r["name"], "url": r["html_url"], "description": r["description"],
                                "language": r["language"], "topics": r.get("topics"),
@@ -52,12 +52,12 @@ def update(a, top, repos, portfolio):
     if repo:
         folder = a.clone(repo["clone_url"])
         readme = folder / "README.md"
-        old = readme.read_text() if readme.is_file() else ""
+        old = readme.read_text(encoding="utf-8", errors="replace") if readme.is_file() else ""
         if marker in old:
             return  # already done this month
 
     preview, banner = Path("PROFILE_PREVIEW.md"), Path("banner.svg")
-    new = preview.read_text() if preview.is_file() else ""
+    new = preview.read_text(encoding="utf-8", errors="replace") if preview.is_file() else ""
     if marker not in new or not banner.is_file():
         facts["recently_updated"] = [r["name"] for r in sorted(repos, key=lambda r: r["pushed_at"], reverse=True)[:4]]
         today = datetime.date.today()
@@ -65,7 +65,10 @@ def update(a, top, repos, portfolio):
         previous = f"\nLast month's README follows. Use a clearly different design:\n{old}" if MARK in old else ""
         answer = brain.ask(f"{PROMPT}Style: {STYLE}\nThis month's layout: {LAYOUTS[month % len(LAYOUTS)]}\n"
                            f"Facts:\n{json.dumps(facts, indent=1)}{previous}", brain.WRITER)
-        text, tagline = answer["readme"].strip(), str(answer.get("tagline") or "")[:60]
+        raw_readme = answer.get("readme") if isinstance(answer, dict) else None
+        if not isinstance(raw_readme, str) or not raw_readme.strip():
+            return a.log("profile: model returned an empty README, keeping previous version")
+        text, tagline = raw_readme.strip(), str(answer.get("tagline") or "")[:60]
         if not brain.check_profile(facts, f"{text}\n\nBanner tagline: {tagline}"):
             return a.log("profile: the AI reviewer rejected the draft, so nothing changed")
         if "banner.svg" not in text:
