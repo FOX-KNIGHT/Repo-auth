@@ -121,8 +121,11 @@ def docker(box, image, command):
 
 def passes(folder, edits=()):
     box = sandbox(folder, edits)
-    check = checks(box)
-    return bool(check) and docker(box, *check)
+    try:
+        check = checks(box)
+        return bool(check) and docker(box, *check)
+    finally:
+        shutil.rmtree(box, ignore_errors=True)
 
 
 def commit(folder, repo, message):
@@ -255,25 +258,28 @@ def update_npm(folder, repo):
 
 def review(repo, state, reports):
     folder = clone(repo["clone_url"])
-    head = git(folder, "rev-parse", "HEAD")
-    features.issues(CORE, repo, folder)  # work you approved comes first, outside the daily cap
-    repo["changed"] = False
-    repo["scanned"] = False
-    if state.get(repo["name"]) == head:  # unchanged since last completed run
-        return "unchanged"
     try:
-        add_ci(folder, repo)
-        repo["scanned"] = bool(features.scan(CORE, repo, folder, reports))
-        if not repo["changed"]:  # at most one automatic change per repo per day
-            improve(folder, repo)
+        head = git(folder, "rev-parse", "HEAD")
+        features.issues(CORE, repo, folder)  # work you approved comes first, outside the daily cap
+        repo["changed"] = False
+        repo["scanned"] = False
+        if state.get(repo["name"]) == head:  # unchanged since last completed run
+            return "unchanged"
+        try:
+            add_ci(folder, repo)
+            repo["scanned"] = bool(features.scan(CORE, repo, folder, reports))
+            if not repo["changed"]:  # at most one automatic change per repo per day
+                improve(folder, repo)
+        finally:
+            if LIVE and (repo["changed"] or repo["scanned"]):
+                state[repo["name"]] = git(folder, "rev-parse", "HEAD")
+        if not repo["changed"] and datetime.date.today().weekday() == 0 and (folder / "package-lock.json").is_file():
+            update_npm(folder, repo)
+            if LIVE and repo["changed"]:
+                state[repo["name"]] = git(folder, "rev-parse", "HEAD")
+        return "changed" if repo["changed"] else ("scanned" if repo["scanned"] else "skipped")
     finally:
-        if LIVE and (repo["changed"] or repo["scanned"]):
-            state[repo["name"]] = git(folder, "rev-parse", "HEAD")
-    if not repo["changed"] and datetime.date.today().weekday() == 0 and (folder / "package-lock.json").is_file():
-        update_npm(folder, repo)
-        if LIVE and repo["changed"]:
-            state[repo["name"]] = git(folder, "rev-parse", "HEAD")
-    return "changed" if repo["changed"] else ("scanned" if repo["scanned"] else "skipped")
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 def shared(repo):
