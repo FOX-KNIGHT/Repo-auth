@@ -141,7 +141,11 @@ def issues(a, repo, folder):
         task = "\n".join([f"Repo: {repo['name']}", f"Task: {issue['title']}", issue["body"] or "",
                           "Files:", *names[:300], "", body])
         if not plans:
-            plan = brain.ask('Plan this task in a few numbered steps, without code. JSON: {"plan": ""}\n' + task)["plan"]
+            answer = brain.ask('Plan this task in a few numbered steps, without code. JSON: {"plan": ""}\n' + task)
+            plan = str(answer.get("plan") or "").strip() if isinstance(answer, dict) else ""
+            if not plan:
+                a.log(f"{repo['name']}: skipped empty plan for #{number}")
+                continue
             if a.LIVE:
                 a.gh("POST", url, {"body": f"{PLAN}\n**Plan**\n\n{plan}\n\nReply `ok` to approve."})
             a.log(f"{repo['name']}: {'posted' if a.LIVE else 'DRY RUN, would post'} a plan for #{number}")
