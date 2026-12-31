@@ -78,25 +78,44 @@ def write_dashboard(reports):
     return {"scored": len(health), "leaks": leak_total}
 
 
+def _clamp_health(value):
+    try:
+        return max(0, min(100, int(value)))
+    except (TypeError, ValueError):
+        return 0
+
+
 def scan(a, repo, folder, reports):
     names, shown, body = a.context(folder)
     result = brain.ask(SCAN + "\n".join([f"Repo: {repo['name']}", "Files:", *names[:300], "", body]))
+    if not isinstance(result, dict):
+        result = {}
+    score = _clamp_health(result.get("health"))
+    suggestions = result.get("suggestions") if isinstance(result.get("suggestions"), list) else []
+    security = result.get("security") if isinstance(result.get("security"), list) else []
     if reports:
         out, found = reports[0], leaks(a, folder)
         bullets = lambda items: "".join(f"- {i}\n" for i in items) or "- none found\n"
         (out / f"{repo['name']}.md").write_text(
-            f"# {repo['name']}\n\nHealth: {result.get('health')}/100\n\n"
-            f"## Suggested fixes\n{bullets(result.get('suggestions') or [])}\n"
-            f"## Security\n{bullets(found + (result.get('security') or []))}"
-            + ("\nRevoke any leaked key. Deleting it does not remove it from git history.\n" if found else ""))
+            f"# {repo['name']}\n\nHealth: {score}/100\n\n"
+            f"## Suggested fixes\n{bullets(suggestions)}\n"
+            f"## Security\n{bullets(found + security)}"
+            + ("\nRevoke any leaked key. Deleting it does not remove it from git history.\n" if found else ""),
+            encoding="utf-8",
+        )
         path = out / "health.json"
-        health = json.loads(path.read_text()) if path.exists() else {}
-        health[repo["name"]] = int(result.get("health") or 0)
-        path.write_text(json.dumps(health, indent=1) + "\n")
+        try:
+            health = json.loads(path.read_text(encoding="utf-8", errors="replace")) if path.exists() else {}
+            if not isinstance(health, dict):
+                health = {}
+        except json.JSONDecodeError:
+            health = {}
+        health[repo["name"]] = score
+        path.write_text(json.dumps(health, indent=1) + "\n", encoding="utf-8")
     architecture = str(result.get("architecture") or "").strip()
     readme = next((n for n in shown if n.lower() == "readme.md"), None)
     if architecture and readme and not repo.get("changed"):
-        old = (folder / readme).read_text()
+        old = (folder / readme).read_text(encoding="utf-8", errors="replace")
         if not re.search(r"(?im)^#+ .*architecture", old):
             a.ship(folder, repo, [(readme, f"{old.rstrip()}\n\n## Architecture\n\n{architecture}\n")],
                    "docs: add architecture section")
