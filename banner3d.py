@@ -54,6 +54,7 @@ def terrain(projects, bg, far, near, accent):
 
 
 def sphere(projects, bg, far, near, accent):
+    projects = projects or ["projects"]
     total, out = 90, ""
     marked = {int((i + 0.5) * total / len(projects)): p for i, p in enumerate(projects)}
     for i in range(total):
@@ -99,6 +100,7 @@ def city(projects, bg, far, near, accent):
 
 
 def tunnel(projects, bg, far, near, accent):
+    projects = projects or ["projects"]
     out = ""
     for i in range(14):
         rx, ry, opacity = [], [], []
@@ -119,6 +121,7 @@ def tunnel(projects, bg, far, near, accent):
 
 
 def helix(projects, bg, far, near, accent):
+    projects = projects or ["projects"]
     out, count = "", 44
     marked = {int((i + 0.5) * count / len(projects)): p for i, p in enumerate(projects)}
     for i in range(count):
