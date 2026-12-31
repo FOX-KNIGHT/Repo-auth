@@ -54,13 +54,19 @@ def write_dashboard(reports):
         return {"scored": 0, "leaks": 0}
     out = reports[0]
     health_path = out / "health.json"
-    health = json.loads(health_path.read_text()) if health_path.exists() else {}
+    try:
+        health = json.loads(health_path.read_text(encoding="utf-8", errors="replace")) if health_path.exists() else {}
+        if not isinstance(health, dict):
+            health = {}
+    except json.JSONDecodeError:
+        health = {}
     rows, leak_total = [], 0
-    for name, score in sorted(health.items(), key=lambda kv: (-kv[1], kv[0].lower())):
+    items = [(k, _clamp_health(v)) for k, v in health.items()]
+    for name, score in sorted(items, key=lambda kv: (-kv[1], kv[0].lower())):
         report_file = out / f"{name}.md"
         leaks_count = 0
         if report_file.is_file():
-            sec = re.split(r"(?m)^## Security\s*$", report_file.read_text())
+            sec = re.split(r"(?m)^## Security\s*$", report_file.read_text(encoding="utf-8", errors="replace"))
             if len(sec) > 1:
                 leaks_count = len(re.findall(r"(?m)^- (?:Possible key in |Environment file committed: )", sec[1]))
         leak_total += leaks_count
@@ -73,9 +79,10 @@ def write_dashboard(reports):
         f"Scored repositories: **{len(health)}** | Potential secret/env flags: **{leak_total}**\n\n"
         "| Repository | Health | Secret Scan | Report |\n"
         "|---|---:|---|---|\n"
-        f"{table}\n"
+        f"{table}\n",
+        encoding="utf-8",
     )
-    return {"scored": len(health), "leaks": leak_total}
+    return {"scored": len(items), "leaks": leak_total}
 
 
 def _clamp_health(value):
