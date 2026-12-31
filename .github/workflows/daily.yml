@@ -24,6 +24,10 @@ jobs:
           PINNED: ${{ vars.PINNED }}
           SKIP_REPOS: ${{ vars.SKIP_REPOS }}
           PROFILE_STYLE: ${{ vars.PROFILE_STYLE }}
+          MAX_REPOS_PER_RUN: ${{ vars.MAX_REPOS_PER_RUN }}
+          MODEL: ${{ vars.MODEL }}
+          FALLBACK_MODELS: ${{ vars.FALLBACK_MODELS }}
+          REQUEST_INTERVAL: ${{ vars.REQUEST_INTERVAL }}
           GH_PAT: ${{ secrets.GH_PAT }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           LIVE: ${{ vars.LIVE }}

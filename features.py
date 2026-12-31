@@ -48,6 +48,36 @@ def leaks(a, folder):
     return found
 
 
+def write_dashboard(reports):
+    """Write a sorted SUMMARY.md leaderboard inside the private reports repo."""
+    if not reports:
+        return {"scored": 0, "leaks": 0}
+    out = reports[0]
+    health_path = out / "health.json"
+    health = json.loads(health_path.read_text()) if health_path.exists() else {}
+    rows, leak_total = [], 0
+    for name, score in sorted(health.items(), key=lambda kv: (-kv[1], kv[0].lower())):
+        report_file = out / f"{name}.md"
+        leaks_count = 0
+        if report_file.is_file():
+            sec = re.split(r"(?m)^## Security\s*$", report_file.read_text())
+            if len(sec) > 1:
+                leaks_count = len(re.findall(r"(?m)^- (?:Possible key in |Environment file committed: )", sec[1]))
+        leak_total += leaks_count
+        flag = f"{leaks_count} leak flag(s)" if leaks_count else "clean"
+        report_link = f"[{name}.md](./{name}.md)" if report_file.is_file() else "—"
+        rows.append(f"| `{name}` | **{score}/100** | {flag} | {report_link} |")
+    table = "\n".join(rows) if rows else "| — | — | — | — |"
+    (out / "SUMMARY.md").write_text(
+        "# Repository Health Dashboard\n\n"
+        f"Scored repositories: **{len(health)}** | Potential secret/env flags: **{leak_total}**\n\n"
+        "| Repository | Health | Secret Scan | Report |\n"
+        "|---|---:|---|---|\n"
+        f"{table}\n"
+    )
+    return {"scored": len(health), "leaks": leak_total}
+
+
 def scan(a, repo, folder, reports):
     names, shown, body = a.context(folder)
     result = brain.ask(SCAN + "\n".join([f"Repo: {repo['name']}", "Files:", *names[:300], "", body]))
@@ -62,7 +92,7 @@ def scan(a, repo, folder, reports):
         path = out / "health.json"
         health = json.loads(path.read_text()) if path.exists() else {}
         health[repo["name"]] = int(result.get("health") or 0)
-        path.write_text(json.dumps(health, indent=1))
+        path.write_text(json.dumps(health, indent=1) + "\n")
     architecture = str(result.get("architecture") or "").strip()
     readme = next((n for n in shown if n.lower() == "readme.md"), None)
     if architecture and readme and not repo.get("changed"):
@@ -70,6 +100,7 @@ def scan(a, repo, folder, reports):
         if not re.search(r"(?im)^#+ .*architecture", old):
             a.ship(folder, repo, [(readme, f"{old.rstrip()}\n\n## Architecture\n\n{architecture}\n")],
                    "docs: add architecture section")
+    return True
 
 
 def issues(a, repo, folder):

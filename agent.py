@@ -6,9 +6,10 @@ from pathlib import Path
 import banner3d, brain, features, linkedin, profile_writer
 
 CORE = sys.modules[__name__]
-SECRET = re.compile(r"AIza[\w-]{35}|gh[pousr]_[A-Za-z0-9]{36,}|github_pat_\w{60,}|sk-[\w-]{32,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----")
+SECRET = re.compile(r"AIza[\w-]{35}|AQ\.[\w.-]{40,}|gh[pousr]_[A-Za-z0-9]{36,}|github_pat_\w{60,}|sk-[\w-]{32,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----")
 PINNED = [n.strip() for n in os.getenv("PINNED", "").split(",") if n.strip()]
 NEVER = [n.strip() for n in os.getenv("SKIP_REPOS", "").split(",") if n.strip()]
+MAX_REPOS_PER_RUN = int(os.getenv("MAX_REPOS_PER_RUN") or "10")
 
 TOKEN = os.environ["GH_PAT"]
 LIVE = os.getenv("LIVE") == "1"
@@ -248,15 +249,22 @@ def review(repo, state, reports):
     head = git(folder, "rev-parse", "HEAD")
     features.issues(CORE, repo, folder)  # work you approved comes first, outside the daily cap
     repo["changed"] = False
-    if state.get(repo["name"]) != head:  # look again only when something has changed
+    repo["scanned"] = False
+    if state.get(repo["name"]) == head:  # unchanged since last completed run
+        return "unchanged"
+    try:
         add_ci(folder, repo)
-        features.scan(CORE, repo, folder, reports)
+        repo["scanned"] = bool(features.scan(CORE, repo, folder, reports))
         if not repo["changed"]:  # at most one automatic change per repo per day
             improve(folder, repo)
-        if LIVE:
-            state[repo["name"]] = head
+    finally:
+        if LIVE and (repo["changed"] or repo["scanned"]):
+            state[repo["name"]] = git(folder, "rev-parse", "HEAD")
     if not repo["changed"] and datetime.date.today().weekday() == 0 and (folder / "package-lock.json").is_file():
         update_npm(folder, repo)
+        if LIVE and repo["changed"]:
+            state[repo["name"]] = git(folder, "rev-parse", "HEAD")
+    return "changed" if repo["changed"] else ("scanned" if repo["scanned"] else "skipped")
 
 
 def shared(repo):
@@ -291,6 +299,26 @@ def build_site(top, repos):
     return Path("portfolio.html").read_text().replace("__DATA__", json.dumps(data).replace("<", "\\u003c"))
 
 
+def write_step_summary(mode, total, counts, dash, profile_status, linkedin_status, stopped_early):
+    lines = [
+        f"## daily-agent summary ({mode})",
+        "",
+        f"- **Eligible repos:** {total} (batch cap: `{MAX_REPOS_PER_RUN or 'unlimited'}`)",
+        f"- **Reviewed:** {counts['changed']} changed, {counts['scanned']} scanned, {counts['unchanged']} unchanged, {counts['shared']} shared, {counts['failed']} failed",
+        f"- **Profile / LinkedIn:** profile `{profile_status}`, linkedin `{linkedin_status}`",
+        f"- **Gemini calls:** {brain.STATS['calls']} calls, {brain.STATS['retries']} retries, {brain.STATS['fallbacks']} fallbacks, hits `{brain.STATS['model_hits']}`",
+        f"- **Health dashboard:** {dash['scored']} scored, {dash['leaks']} potential secret/env flag(s)",
+    ]
+    if stopped_early:
+        lines.append("- **Quota circuit breaker:** stopped remaining repos cleanly after all models hit daily quota")
+    text = "\n".join(lines) + "\n"
+    print(text)
+    summary_file = os.getenv("GITHUB_STEP_SUMMARY")
+    if summary_file:
+        with open(summary_file, "a") as fh:
+            fh.write(text)
+
+
 def main():
     ME.update(gh("GET", "/user"))
     login = ME["login"]
@@ -299,36 +327,63 @@ def main():
              if not (r["fork"] or r["archived"]) and r["size"] and r["name"] not in NEVER
              and r["name"] != login and r["full_name"] != AGENT_REPO]
     state = json.loads(STATE.read_text()) if STATE.exists() else {}
-    log(f"run started ({'live' if LIVE else 'dry run'}), {len(repos)} repos")
+    mode = "live" if LIVE else "dry run"
+    log(f"run started ({mode}), {len(repos)} repos (cap={MAX_REPOS_PER_RUN or 'unlimited'}, models={','.join(brain.MODELS)})")
     health = {}
     if reports:
         path = reports[0] / "health.json"
         health = json.loads(path.read_text()) if path.exists() else {}
     top = sorted(repos, key=lambda r: (r["name"] in PINNED, score(r) + health.get(r["name"], 0) / 10), reverse=True)[:5]
     portfolio = f"https://{login}.github.io/{AGENT_REPO.split('/')[-1]}/"
+    profile_status = "ok"
     try:
         profile_writer.update(CORE, top, repos, portfolio)
     except Exception as error:
-        log(f"profile: failed ({type(error).__name__})")
+        profile_status = type(error).__name__
+        log(f"profile: failed ({profile_status})")
+    linkedin_status = "ok"
     try:
         linkedin.run(CORE, profile_writer.gather(CORE, top, repos, portfolio), reports)
     except Exception as error:
-        log(f"linkedin: failed ({type(error).__name__})")
-    for repo in sorted(repos, key=lambda r: r["name"] in state):  # unreviewed repos first
+        linkedin_status = type(error).__name__
+        log(f"linkedin: failed ({linkedin_status})")
+
+    counts = collections.Counter()
+    stopped_early = False
+    processed = 0
+    ordered = sorted(repos, key=lambda r: (r["name"] not in PINNED, r["name"] in state, r["name"].lower()))
+    for repo in ordered:
+        if MAX_REPOS_PER_RUN and processed >= MAX_REPOS_PER_RUN:
+            break
         try:
-            if not shared(repo):
-                review(repo, state, reports)
+            if shared(repo):
+                counts["shared"] += 1
+                continue
+            status = review(repo, state, reports)
+            counts[status] += 1
+            if status != "unchanged":
+                processed += 1
+        except brain.QuotaExhaustedError:
+            stopped_early = True
+            counts["failed"] += 1
+            log("quota exhausted across all configured models; stopping repo loop early")
+            break
         except Exception as error:
+            counts["failed"] += 1
             print(repo["name"], str(error)[:200])
             log(f"{repo['name']}: failed ({type(error).__name__})")
-        STATE.write_text(json.dumps(state, indent=1))
+        STATE.write_text(json.dumps(state, indent=1) + "\n")
+    STATE.write_text(json.dumps(state, indent=1) + "\n")
+    dash = {"scored": len(health), "leaks": 0}
     if reports:
+        dash = features.write_dashboard(reports)
         features.save_reports(CORE, reports)
         path = reports[0] / "health.json"
         health = json.loads(path.read_text()) if path.exists() else {}
     top = sorted(repos, key=lambda r: (r["name"] in PINNED, score(r) + health.get(r["name"], 0) / 10), reverse=True)[:5]
     Path("docs").mkdir(exist_ok=True)
     Path("docs/index.html").write_text(build_site(top, repos))
+    write_step_summary(mode, len(repos), counts, dash, profile_status, linkedin_status, stopped_early)
 
 
 if __name__ == "__main__":

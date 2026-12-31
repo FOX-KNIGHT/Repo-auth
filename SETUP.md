@@ -63,6 +63,10 @@ The agent sends the career details in these files to Gemini, and Google may use 
 | `LINKEDIN_ROLE` | Roles your LinkedIn aims at. Default: AI engineer and full-stack developer |
 | `PINNED` | Repo names (comma separated) to feature first |
 | `SKIP_REPOS` | Repo names never to touch |
+| `MAX_REPOS_PER_RUN` | Max repos reviewed per run (default `10`; `0` = unlimited) |
+| `MODEL` | Primary Gemini model (default `gemini-3.8-flash`) |
+| `FALLBACK_MODELS` | Comma-separated fallback models (default `gemini-3.6-flash,gemini-3-flash-preview`) |
+| `REQUEST_INTERVAL` | Minimum seconds between Gemini calls (default `5`) |
 
 ## Using issues
 Open an issue on your repo and add the label `agent`. A live run posts a plan; reply `ok` and the next run carries it out. For a new plan, edit the issue and delete the plan comment.
