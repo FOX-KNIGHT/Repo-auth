@@ -1,5 +1,5 @@
 """Daily GitHub maintenance agent. Standard library only; needs git and Docker."""
-import base64, collections, datetime, html, json, os, re, shutil, subprocess, tempfile, time
+import base64, collections, datetime, json, os, re, shutil, subprocess, tempfile
 import sys, urllib.error, urllib.parse, urllib.request
 from pathlib import Path
 
