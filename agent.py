@@ -171,12 +171,14 @@ def validate(folder, files, shown):
     """Only in-repo edits to files the model saw in full, or brand-new files."""
     edits = []
     for item in files[:3]:
+        if not isinstance(item, dict) or not isinstance(item.get("path"), str) or not isinstance(item.get("content"), str):
+            raise ValueError("invalid file entry")
         target = (folder / item["path"]).resolve()
         name = target.relative_to(folder.resolve()).as_posix()  # raises if outside the repo
         if PROTECTED.search(name):
             raise ValueError("protected path")
         if target.exists() and (name not in shown or EXISTING_TEST.search(name)
-                                or len(item["content"]) < 0.6 * len(target.read_text())):
+                                or len(item["content"]) < 0.6 * len(target.read_text(encoding="utf-8", errors="replace"))):
             raise ValueError("unsafe rewrite")
         edits.append((name, item["content"]))
     return edits
@@ -228,7 +230,11 @@ def improve(folder, repo):
     answer = brain.ask("\n".join([PROMPT, f"Repo: {repo['name']}", "Recent commits:",
                                   git(folder, "log", "--oneline", "-20"), "All files:", *names[:300], "", body]))
     describe(repo, answer)
-    edits = validate(folder, answer.get("files") or [], shown)
+    try:
+        edits = validate(folder, answer.get("files") or [], shown)
+    except ValueError as error:
+        log(f"{repo['name']}: skipped ({error})")
+        return
     ship(folder, repo, edits, str(answer.get("message") or "improve repo").split("\n")[0][:72])
 
 
