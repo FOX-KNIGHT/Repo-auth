@@ -91,7 +91,7 @@ def checks(folder):
     package = folder / "package.json"
     if package.is_file():
         try:
-            data = json.loads(package.read_text())
+            data = json.loads(package.read_text(encoding="utf-8", errors="replace"))
             scripts = data.get("scripts", {}) if isinstance(data, dict) else {}
         except (json.JSONDecodeError, OSError):
             return None
@@ -246,14 +246,21 @@ def improve(folder, repo):
 
 def update_npm(folder, repo):
     box = sandbox(folder)
-    command = ("npm update --package-lock-only --ignore-scripts && "
-               "(npm audit fix --package-lock-only --ignore-scripts || true)")
-    if not docker(box, "node:24-slim", command):
-        return
-    old, new = ((d / "package-lock.json").read_text() for d in (folder, box))
-    if json.loads(new) != json.loads(old) and passes(folder, [("package-lock.json", new)]):  # ignore reformatting
-        write(folder, [("package-lock.json", new)])
-        commit(folder, repo, "update npm dependencies")
+    try:
+        command = ("npm update --package-lock-only --ignore-scripts && "
+                   "(npm audit fix --package-lock-only --ignore-scripts || true)")
+        if not docker(box, "node:24-slim", command):
+            return
+        old, new = ((d / "package-lock.json").read_text(encoding="utf-8", errors="replace") for d in (folder, box))
+        try:
+            changed = json.loads(new) != json.loads(old)
+        except json.JSONDecodeError:
+            return
+        if changed and passes(folder, [("package-lock.json", new)]):  # ignore reformatting
+            write(folder, [("package-lock.json", new)])
+            commit(folder, repo, "update npm dependencies")
+    finally:
+        shutil.rmtree(box, ignore_errors=True)
 
 
 def review(repo, state, reports):
@@ -343,13 +350,13 @@ def main():
     repos = [r for r in gh("GET", f"/users/{login}/repos?type=owner&per_page=100")
              if not (r["fork"] or r["archived"]) and r["size"] and r["name"] not in NEVER
              and r["name"] != login and r["full_name"] != AGENT_REPO]
-    state = json.loads(STATE.read_text()) if STATE.exists() else {}
+    state = json.loads(STATE.read_text(encoding="utf-8", errors="replace")) if STATE.exists() else {}
     mode = "live" if LIVE else "dry run"
     log(f"run started ({mode}), {len(repos)} repos (cap={MAX_REPOS_PER_RUN or 'unlimited'}, models={','.join(brain.MODELS)})")
     health = {}
     if reports:
         path = reports[0] / "health.json"
-        health = json.loads(path.read_text()) if path.exists() else {}
+        health = json.loads(path.read_text(encoding="utf-8", errors="replace")) if path.exists() else {}
     top = sorted(repos, key=lambda r: (r["name"] in PINNED, score(r) + health.get(r["name"], 0) / 10), reverse=True)[:5]
     portfolio = f"https://{login}.github.io/{AGENT_REPO.split('/')[-1]}/"
     profile_status = "ok"
@@ -396,7 +403,8 @@ def main():
         dash = features.write_dashboard(reports)
         features.save_reports(CORE, reports)
         path = reports[0] / "health.json"
-        health = json.loads(path.read_text()) if path.exists() else {}
+        health = json.loads(path.read_text(encoding="utf-8", errors="replace")) if path.exists() else {}
+        shutil.rmtree(reports[0], ignore_errors=True)
     top = sorted(repos, key=lambda r: (r["name"] in PINNED, score(r) + health.get(r["name"], 0) / 10), reverse=True)[:5]
     Path("docs").mkdir(exist_ok=True)
     Path("docs/index.html").write_text(build_site(top, repos))
