@@ -296,12 +296,14 @@ def score(r):
 
 
 def build_site(top, repos):
+    log_path = Path("LOG.md")
+    log_text = log_path.read_text(encoding="utf-8", errors="replace") if log_path.is_file() else ""
     entries = re.findall(r"^- (\S+) (\S+): \[(.*?)\]\((https://github\.com/\S+/commit/\w+)\)$",
-                         Path("LOG.md").read_text(), re.M)
+                         log_text, re.M)
     activity = [dict(zip(("date", "repo", "message", "url"), entry)) for entry in entries]
     projects = [{"name": r["name"], "url": r["html_url"], "description": r["description"] or "",
                  "language": r["language"] or "",
-                 "demo": r["homepage"] if str(r["homepage"]).startswith("https://") else ""} for r in top]
+                 "demo": r["homepage"] if isinstance(r.get("homepage"), str) and r["homepage"].startswith("https://") else ""} for r in top]
     skills = collections.Counter([r["language"] for r in repos if r["language"]]
                                  + [t for r in repos for t in r.get("topics") or []])
     today = datetime.date.today()
