@@ -20,6 +20,10 @@ class QuotaExhaustedError(RuntimeError):
     """Raised when every configured Gemini model has exhausted its daily quota."""
 
 
+class InvalidResponseError(ValueError):
+    """Raised when the model returns empty, malformed, or non-object JSON."""
+
+
 def parse_models(primary=None, fallbacks=None):
     raw_primary = primary if primary is not None else (os.getenv("MODEL") or DEFAULT_MODEL)
     raw_fallbacks = fallbacks if fallbacks is not None else (os.getenv("FALLBACK_MODELS") or DEFAULT_FALLBACKS)
@@ -84,7 +88,8 @@ def is_rate_limit(error):
 def is_transient(error):
     name = type(error).__name__
     msg = str(error)
-    return (is_rate_limit(error) or "ServerError" in name or "Timeout" in name
+    return (is_rate_limit(error) or isinstance(error, (json.JSONDecodeError, InvalidResponseError))
+            or "ServerError" in name or "Timeout" in name
             or bool(re.search(r"\b(500|502|503|504|UNAVAILABLE|DEADLINE_EXCEEDED)\b", msg)))
 
 
@@ -125,6 +130,8 @@ def ask(prompt, agent=MAINTAINER):
                 STATS["calls"] += 1
                 raw = _invoke(target, prompt)
                 parsed = extract_json(raw)
+                if not isinstance(parsed, dict):
+                    raise InvalidResponseError("expected JSON object response")
                 STATS["model_hits"][model] = STATS["model_hits"].get(model, 0) + 1
                 return parsed
             except Exception as error:
