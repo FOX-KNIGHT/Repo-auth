@@ -64,8 +64,8 @@ The agent sends the career details in these files to Gemini, and Google may use 
 | `PINNED` | Repo names (comma separated) to feature first |
 | `SKIP_REPOS` | Repo names never to touch |
 | `MAX_REPOS_PER_RUN` | Max repos reviewed per run (default `10`; `0` = unlimited) |
-| `MODEL` | Primary Gemini model (default `gemini-3.8-flash`) |
-| `FALLBACK_MODELS` | Comma-separated fallback models (default `gemini-3.6-flash,gemini-3-flash-preview`) |
+| `MODEL` | Primary Gemini model (default `gemini-3-flash-preview`) |
+| `FALLBACK_MODELS` | Comma-separated fallback models (default `gemini-3.6-flash,gemini-3.8-flash`) |
 | `REQUEST_INTERVAL` | Minimum seconds between Gemini calls (default `5`) |
 
 ## Using issues

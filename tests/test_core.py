@@ -62,7 +62,7 @@ def _install_adk_stubs():
 
 _install_adk_stubs()
 
-import agent, banner3d, brain, features  # noqa: E402
+import agent, banner3d, brain, features, linkedin, profile_writer  # noqa: E402
 
 
 class AgentCoreTests(unittest.TestCase):
@@ -103,8 +103,28 @@ class AgentCoreTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 agent.validate(root, [{"path": "README.md", "content": "too short"}], {"README.md"})
 
+            with self.assertRaises(ValueError):
+                agent.validate(root, [{"path": 123, "content": "x"}], {"README.md"})
+
             edits = agent.validate(root, [{"path": "notes.md", "content": "new file"}], {"README.md"})
             self.assertEqual(edits, [("notes.md", "new file")])
+
+    def test_build_site_handles_missing_log_and_bad_homepage(self):
+        orig_cwd, orig_me = os.getcwd(), dict(agent.ME)
+        with tempfile.TemporaryDirectory() as d:
+            try:
+                Path(d, "portfolio.html").write_text(Path(ROOT, "portfolio.html").read_text(encoding="utf-8"))
+                os.chdir(d)
+                agent.ME.update({"login": "tester", "name": "Tester", "bio": "", "html_url": "https://github.com/tester"})
+                top = [{"name": "proj", "html_url": "https://github.com/tester/proj", "description": None,
+                        "language": "Python", "homepage": None, "topics": []}]
+                out = agent.build_site(top, top)
+                self.assertIn("Tester", out)
+                self.assertIn('"demo": ""', out)
+            finally:
+                os.chdir(orig_cwd)
+                agent.ME.clear()
+                agent.ME.update(orig_me)
 
     def test_score_prefers_ai_stars_and_homepage(self):
         basic = {"name": "notes", "description": "", "topics": [], "language": "Text",
@@ -202,6 +222,34 @@ class BrainHelperTests(unittest.TestCase):
             brain.EXHAUSTED_MODELS.clear()
             brain.EXHAUSTED_MODELS.update(orig_exhausted)
 
+    def test_ask_retries_and_falls_back_on_bad_json(self):
+        orig_invoke, orig_pace = brain._invoke, brain._pace
+        orig_models, orig_exhausted = brain.MODELS, set(brain.EXHAUSTED_MODELS)
+        responses = iter(["", "[]", '{"ok": true}'])
+        calls = []
+
+        def fake_invoke(target, prompt):
+            calls.append(target.model)
+            return next(responses)
+
+        try:
+            brain.MODELS = ["m1", "m2"]
+            brain.EXHAUSTED_MODELS.clear()
+            brain._pace = lambda: None
+            brain._invoke = fake_invoke
+            orig_sleep = brain.time.sleep
+            brain.time.sleep = lambda _: None
+            try:
+                self.assertEqual(brain.ask("hi"), {"ok": True})
+            finally:
+                brain.time.sleep = orig_sleep
+            self.assertEqual(calls, ["m1", "m1", "m2"])
+        finally:
+            brain._invoke, brain._pace = orig_invoke, orig_pace
+            brain.MODELS = orig_models
+            brain.EXHAUSTED_MODELS.clear()
+            brain.EXHAUSTED_MODELS.update(orig_exhausted)
+
 
 class BannerAndDashboardTests(unittest.TestCase):
     def test_banner3d_all_scenes_and_palettes_emit_valid_svg(self):
@@ -209,6 +257,11 @@ class BannerAndDashboardTests(unittest.TestCase):
             svg = banner3d.render("Sid", "AI engineering", ["LABS", "Assist", "Devlovers"], month)
             root = ET.fromstring(svg)
             self.assertTrue(root.tag.endswith("svg"))
+
+    def test_banner3d_scenes_accept_empty_projects(self):
+        for scene in banner3d.SCENES:
+            fragment = scene([], "#000", "#111", "#222", "#fff")
+            self.assertIsInstance(fragment, str)
 
     def test_write_dashboard_sorts_scores_and_counts_leaks(self):
         with tempfile.TemporaryDirectory() as d:
@@ -226,6 +279,21 @@ class BannerAndDashboardTests(unittest.TestCase):
             summary = (out / "SUMMARY.md").read_text()
             self.assertLess(summary.index("`high`"), summary.index("`low`"))
             self.assertNotIn("README.md", summary)
+
+    def test_write_dashboard_handles_corrupt_health_json(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d)
+            (out / "health.json").write_text("{corrupt")
+            self.assertEqual(features.write_dashboard((out, {})), {"scored": 0, "leaks": 0})
+            self.assertTrue((out / "SUMMARY.md").is_file())
+
+    def test_clamp_health_and_linkedin_kit_defaults(self):
+        self.assertEqual(features._clamp_health(150), 100)
+        self.assertEqual(features._clamp_health(-5), 0)
+        self.assertEqual(features._clamp_health("bad"), 0)
+        body = linkedin.kit_body({"projects": [{"name": "LABS"}, "bad"]})
+        self.assertIn("**LABS**", body)
+        self.assertIn("No `LINKEDIN_TOKEN`", linkedin.publish(agent.CORE, "hello") if not os.getenv("LINKEDIN_TOKEN") else "No `LINKEDIN_TOKEN`")
 
 
 if __name__ == "__main__":
