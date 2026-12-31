@@ -9,7 +9,7 @@ concurrency: daily-agent
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -18,6 +18,7 @@ jobs:
       - run: python3 agent.py
         env:
           PYTHONDONTWRITEBYTECODE: "1"
+          PYTHONUNBUFFERED: "1"
           LINKEDIN_ROLE: ${{ vars.LINKEDIN_ROLE }}
           LINKEDIN_TOKEN: ${{ secrets.LINKEDIN_TOKEN }}
           REPORTS_TOKEN: ${{ secrets.REPORTS_TOKEN }}
@@ -28,6 +29,7 @@ jobs:
           MODEL: ${{ vars.MODEL }}
           FALLBACK_MODELS: ${{ vars.FALLBACK_MODELS }}
           REQUEST_INTERVAL: ${{ vars.REQUEST_INTERVAL }}
+          CALL_TIMEOUT: ${{ vars.CALL_TIMEOUT }}
           GH_PAT: ${{ secrets.GH_PAT }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           LIVE: ${{ vars.LIVE }}

@@ -153,6 +153,55 @@ class BrainHelperTests(unittest.TestCase):
         self.assertTrue(brain.is_transient(server))
         self.assertFalse(brain.is_transient(bad_key))
 
+    def test_ask_falls_back_on_timeout_without_slow_retry(self):
+        orig_invoke, orig_pace = brain._invoke, brain._pace
+        orig_models, orig_exhausted = brain.MODELS, set(brain.EXHAUSTED_MODELS)
+        calls = []
+
+        def fake_invoke(target, prompt):
+            calls.append(target.model)
+            if target.model == "m1":
+                raise TimeoutError("timed out")
+            return '{"ok": true}'
+
+        try:
+            brain.MODELS = ["m1", "m2"]
+            brain.EXHAUSTED_MODELS.clear()
+            brain._pace = lambda: None
+            brain._invoke = fake_invoke
+            res = brain.ask("hi")
+            self.assertEqual(res, {"ok": True})
+            self.assertEqual(calls, ["m1", "m2"])
+        finally:
+            brain._invoke, brain._pace = orig_invoke, orig_pace
+            brain.MODELS = orig_models
+            brain.EXHAUSTED_MODELS.clear()
+            brain.EXHAUSTED_MODELS.update(orig_exhausted)
+
+    def test_ask_raises_quota_exhausted_when_all_models_hit_daily_limit(self):
+        class _ResourceExhaustedError(Exception):
+            pass
+
+        orig_invoke, orig_pace = brain._invoke, brain._pace
+        orig_models, orig_exhausted = brain.MODELS, set(brain.EXHAUSTED_MODELS)
+
+        def fake_invoke(target, prompt):
+            raise _ResourceExhaustedError("429 RESOURCE_EXHAUSTED PerDay limit")
+
+        try:
+            brain.MODELS = ["m1", "m2"]
+            brain.EXHAUSTED_MODELS.clear()
+            brain._pace = lambda: None
+            brain._invoke = fake_invoke
+            with self.assertRaises(brain.QuotaExhaustedError):
+                brain.ask("hi")
+            self.assertEqual(brain.EXHAUSTED_MODELS, {"m1", "m2"})
+        finally:
+            brain._invoke, brain._pace = orig_invoke, orig_pace
+            brain.MODELS = orig_models
+            brain.EXHAUSTED_MODELS.clear()
+            brain.EXHAUSTED_MODELS.update(orig_exhausted)
+
 
 class BannerAndDashboardTests(unittest.TestCase):
     def test_banner3d_all_scenes_and_palettes_emit_valid_svg(self):

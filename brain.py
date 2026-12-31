@@ -9,6 +9,7 @@ LOOP = asyncio.new_event_loop()
 DEFAULT_MODEL = "gemini-3.8-flash"
 DEFAULT_FALLBACKS = "gemini-3.6-flash,gemini-3-flash-preview"
 REQUEST_INTERVAL = float(os.getenv("REQUEST_INTERVAL") or "5")
+CALL_TIMEOUT = float(os.getenv("CALL_TIMEOUT") or "90")
 EXHAUSTED_MODELS = set()
 _AGENT_CACHE = {}
 _LAST_CALL = 0.0
@@ -106,7 +107,7 @@ def _invoke(agent, prompt):
                 text = "".join(p.text or "" for p in event.content.parts if not p.thought)
         return text
 
-    return LOOP.run_until_complete(run())
+    return LOOP.run_until_complete(asyncio.wait_for(run(), timeout=CALL_TIMEOUT))
 
 
 def ask(prompt, agent=MAINTAINER):
@@ -118,6 +119,7 @@ def ask(prompt, agent=MAINTAINER):
     for idx, model in enumerate(available):
         target = agent if getattr(agent, "model", None) == model else make(agent.name, agent.instruction, model=model)
         for attempt in range(2):
+            started = time.monotonic()
             try:
                 _pace()
                 STATS["calls"] += 1
@@ -127,19 +129,20 @@ def ask(prompt, agent=MAINTAINER):
                 return parsed
             except Exception as error:
                 last_error = error
+                elapsed = time.monotonic() - started
                 if is_rate_limit(error) and is_daily_quota(error):
                     EXHAUSTED_MODELS.add(model)
-                    print(f"[brain] {model}: daily quota exhausted")
+                    print(f"[brain] {model}: daily quota exhausted", flush=True)
                     break
-                if is_transient(error) and attempt == 0:
+                if is_transient(error) and not isinstance(error, TimeoutError) and attempt == 0 and elapsed < 20:
                     STATS["retries"] += 1
-                    delay = 15 if is_rate_limit(error) else 8
-                    print(f"[brain] {model}: {type(error).__name__}, retrying in {delay}s")
+                    delay = 12 if is_rate_limit(error) else 5
+                    print(f"[brain] {model}: {type(error).__name__} after {elapsed:.0f}s, retrying in {delay}s", flush=True)
                     time.sleep(delay)
                     continue
                 if is_transient(error) and idx < len(available) - 1:
                     STATS["fallbacks"] += 1
-                    print(f"[brain] {model}: {type(error).__name__}, falling back to {available[idx + 1]}")
+                    print(f"[brain] {model}: {type(error).__name__} after {elapsed:.0f}s, falling back to {available[idx + 1]}", flush=True)
                     break
                 raise
     if len(EXHAUSTED_MODELS) >= len(MODELS):
