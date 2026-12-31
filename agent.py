@@ -113,7 +113,10 @@ def sandbox(folder, edits=()):
 def docker(box, image, command):
     """Repo code runs only here: a throwaway copy, with no tokens or host environment."""
     args = ["docker", "run", "--rm", "-e", "CI=true", "-v", f"{box}:/w", "-w", "/w", image, "sh", "-c", command]
-    return subprocess.run(args, capture_output=True, timeout=900).returncode == 0
+    try:
+        return subprocess.run(args, capture_output=True, timeout=900).returncode == 0
+    except subprocess.TimeoutExpired:
+        return False
 
 
 def passes(folder, edits=()):
