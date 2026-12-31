@@ -52,12 +52,16 @@ def banner_png(facts, month, line):
 
 
 def kit_body(d):
-    projects = "\n".join(f"- **{p['name']}**: {p['text']}" for p in d.get("projects") or [])
+    if not isinstance(d, dict):
+        d = {}
+    items = [p for p in (d.get("projects") or []) if isinstance(p, dict) and p.get("name")]
+    projects = "\n".join(f"- **{p['name']}**: {p.get('text', '')}" for p in items)
+    skills = [str(s) for s in (d.get("skills") or []) if s]
     return ("LinkedIn doesn't let bots edit profiles, so paste these in yourself.\n\n"
-            f"### Headline\n{d['headline'][:220]}\n\n### About\n{d['about'][:2600]}\n\n### Projects\n{projects}\n\n"
-            f"### Skills\n{', '.join(d.get('skills') or [])}\n\n### Background photo\nUpload `linkedin-banner.png` "
-            "from this repo.\n\n### Post\nEdit the post if you like, then reply `ok` and the next live run publishes it."
-            f"\n\n<!--post-->\n{d['post'][:2900]}\n<!--/post-->")
+            f"### Headline\n{str(d.get('headline') or '')[:220]}\n\n### About\n{str(d.get('about') or '')[:2600]}\n\n"
+            f"### Projects\n{projects}\n\n### Skills\n{', '.join(skills)}\n\n### Background photo\n"
+            "Upload `linkedin-banner.png` from this repo.\n\n### Post\nEdit the post if you like, then reply `ok` "
+            f"and the next live run publishes it.\n\n<!--post-->\n{str(d.get('post') or '')[:2900]}\n<!--/post-->")
 
 
 def publish(a, text):
@@ -75,6 +79,8 @@ def publish(a, text):
     except urllib.error.HTTPError as error:
         return (f"LinkedIn refused the post (HTTP {error.code}). Tokens last 60 days: "
                 "renew `LINKEDIN_TOKEN`, then reopen this issue.")
+    except (urllib.error.URLError, TimeoutError, KeyError, ValueError) as error:
+        return f"LinkedIn post failed ({type(error).__name__}). Copy the post manually or reopen this issue to retry."
     return "Posted to LinkedIn."
 
 
