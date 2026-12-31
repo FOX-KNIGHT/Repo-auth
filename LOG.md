@@ -466,3 +466,4 @@ index 0000000..0379688
 - 2026-12-31 Try_New: failed (_ResourceExhaustedError)
 - 2026-12-31 Unixplore: failed (ServerError)
 - 2026-12-31 ZerOne: failed (_ResourceExhaustedError)
+- 2026-12-31 run started (live), 33 repos (cap=10, models=gemini-3.8-flash,gemini-3.6-flash,gemini-3-flash-preview)
