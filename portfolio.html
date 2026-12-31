@@ -71,7 +71,12 @@ for (const c of D.activity) add(add($("activity"), "li", `${c.date}, ${c.repo}: 
 import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js";
 const D = window.D, [bg, far, near, accent] = D.theme, N = 6000;
 const header = document.querySelector("header");
-const renderer = new THREE.WebGLRenderer({ canvas: header.querySelector("canvas"), antialias: true, alpha: true });
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({ canvas: header.querySelector("canvas"), antialias: true, alpha: true });
+} catch {
+  renderer = null;
+}
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(45, 1, 0.1, 200);
 const peaks = D.projects.map((r, i, all) => ({ r, x: (i - (all.length - 1) / 2) * 3.4, z: i % 2 ? 2 : -1, h: 2.6 - i * 0.3 }));
@@ -127,10 +132,11 @@ let drift = 0;
 addEventListener("pointermove", e => drift = e.clientX / innerWidth - 0.5);
 
 function draw(ms = 0) {
+  if (!renderer) return;
   const t = ms / 1000;
   for (let i = 0; i < N; i++) pos.set(shape(i, t), i * 3);
   geometry.attributes.position.needsUpdate = true;
-  const back = Math.max(1, 1.3 / camera.aspect);
+  const back = Math.max(1, 1.3 / Math.max(camera.aspect, 0.1));
   camera.position.set(drift * 3, D.scene === 3 ? 2.5 : 7 * back, 13 * back);
   camera.lookAt(0, 2.5, 0);
   renderer.render(scene, camera);
@@ -142,13 +148,16 @@ function draw(ms = 0) {
 }
 
 function resize() {
+  if (!renderer || !header.clientWidth || !header.clientHeight) return;
   renderer.setSize(header.clientWidth, header.clientHeight, false);
   camera.aspect = header.clientWidth / header.clientHeight;
   camera.updateProjectionMatrix();
   draw();
 }
-addEventListener("resize", resize);
-resize();
-if (!matchMedia("(prefers-reduced-motion: reduce)").matches) renderer.setAnimationLoop(draw);
+if (renderer) {
+  addEventListener("resize", resize);
+  resize();
+  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) renderer.setAnimationLoop(draw);
+}
 </script>
 </html>
